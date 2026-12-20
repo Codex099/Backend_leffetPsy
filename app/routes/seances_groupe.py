@@ -64,11 +64,6 @@ def get_seance_groupe(seance_id: str, db: Session = Depends(get_db), employee=De
 @router.patch("/{seance_id}", response_model=SeanceGroupeResponse)
 def update_seance_groupe(seance_id: str, data: SeanceGroupeUpdate, db: Session = Depends(get_db), employee=Depends(get_current_employee)):
     seance = seance_groupe_service.get_by_id(seance_id, db)
-    if employee.role == "admin" and seance.employe_id and seance.employe_id != employee.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="L'administrateur a un accès en lecture seule au compte-rendu de groupe.",
-        )
     if employee.role != "admin" and seance.employe_id and seance.employe_id != employee.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

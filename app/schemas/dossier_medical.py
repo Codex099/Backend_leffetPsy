@@ -11,6 +11,9 @@ class DossierMedicalBase(BaseModel):
     # ── Historique du cas ───────────────────────────────────────────────────────
     date_cas: Optional[date] = None                  # تاريخ الحالة
     naissance: Optional[str] = None                  # الولادة
+    date_naissance: Optional[date] = None            # تاريخ الميلاد (synchronisé avec Patient)
+    nombre_freres_soeurs: Optional[int] = None       # عدد الإخوة والأخوات (synchronisé avec Patient)
+    rang_fratrie: Optional[int] = None               # الترتيب بين الإخوة (synchronisé avec Patient)
     developpement_psychomoteur: Optional[str] = None # النمو النفسي الحركي
     comportement_auditif: Optional[str] = None       # السلوك السمعي
     developpement_langagier: Optional[str] = None    # النمو اللغوي

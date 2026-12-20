@@ -1,21 +1,13 @@
 {
   "version": 2,
   "builds": [
-    {
-      "src": "app/main.py",
-      "use": "@vercel/python"
-    }
+    { "src": "app/main.py", "use": "@vercel/python" }
   ],
   "routes": [
-    {
-      "src": "/(.*)",
-      "dest": "app/main.py"
-    }
+    { "src": "/(.*)", "dest": "app/main.py" }
   ],
   "crons": [
-    {
-      "path": "/cron/run-planning",
-      "schedule": "0 0 * * *"
-    }
+    { "path": "/api/health", "schedule": "*/4 * * * *" },
+    { "path": "/cron/run-planning", "schedule": "0 0 * * *" }
   ]
 }
