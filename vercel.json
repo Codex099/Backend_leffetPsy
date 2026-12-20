@@ -7,7 +7,6 @@
     { "src": "/(.*)", "dest": "app/main.py" }
   ],
   "crons": [
-    { "path": "/api/health", "schedule": "*/4 * * * *" },
     { "path": "/cron/run-planning", "schedule": "0 0 * * *" }
   ]
 }
