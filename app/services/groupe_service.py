@@ -9,9 +9,13 @@ from app.models.groupe import Groupe
 from app.models.groupe_employe import GroupeEmploye
 from app.models.groupe_planning_recurrent import GroupePlanningRecurrent
 from app.models.patient_groupe import PatientGroupe
+from app.models.patient import Patient
+from app.models.employee import Employee
+from app.models.seance_groupe import SeanceGroupe
 from app.models.employee_patient_access import EmployeePatientAccess
 from app.schemas.groupe import GroupeCreate, GroupeUpdate, GroupePlanningRecurrentCreate
 from app.services import enrichment_service
+from app.services.access_control_service import invalidate_access_cache
 
 
 # ─── Enrichissement des réponses ───────────────────────────────────────────────
@@ -53,13 +57,42 @@ def _enrich(target, db: Session):
 
 # ─── CRUD Groupe ───────────────────────────────────────────────────────────────
 
-def get_all(db: Session, search: Optional[str] = None, limit: int = 100, offset: int = 0) -> List[Groupe]:
+def get_all(db: Session, search: Optional[str] = None, limit: int = 100, offset: int = 0, employee=None) -> List[Groupe]:
     q = db.query(Groupe)
+    if employee is not None and employee.role != "admin":
+        assigned_gids = {
+            r[0] for r in db.query(GroupeEmploye.groupe_id).filter(GroupeEmploye.employe_id == employee.id).all()
+        }
+        animated_gids = {
+            r[0] for r in db.query(SeanceGroupe.groupe_id).filter(SeanceGroupe.employe_id == employee.id).all()
+        }
+        allowed_gids = assigned_gids | animated_gids
+        q = q.filter(Groupe.id.in_(allowed_gids))
     if search:
         motif = f"%{search.strip()}%"
         q = q.filter(or_(Groupe.nom.ilike(motif), Groupe.description.ilike(motif)))
     groupes = q.offset(offset).limit(limit).all()
     return _enrich(groupes, db)
+
+
+def check_groupe_access(groupe_id: str, employee, db: Session) -> Groupe:
+    g = get_by_id(groupe_id, db)
+    if employee.role == "admin":
+        return g
+    is_assigned = db.query(GroupeEmploye).filter(
+        GroupeEmploye.groupe_id == groupe_id,
+        GroupeEmploye.employe_id == employee.id,
+    ).first() is not None
+    is_animator = db.query(SeanceGroupe).filter(
+        SeanceGroupe.groupe_id == groupe_id,
+        SeanceGroupe.employe_id == employee.id,
+    ).first() is not None
+    if not (is_assigned or is_animator):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Accès à ce groupe non autorisé",
+        )
+    return g
 
 
 def get_by_id(groupe_id: str, db: Session) -> Groupe:
@@ -156,6 +189,8 @@ def add_patient(groupe_id: str, patient_id: str, db: Session) -> dict:
     automatiquement l'accès à ce patient dans employee_patient_access.
     """
     get_by_id(groupe_id, db)
+    if not db.query(Patient).filter(Patient.id == patient_id).first():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient introuvable")
     existing = (
         db.query(PatientGroupe)
         .filter(PatientGroupe.groupe_id == groupe_id, PatientGroupe.patient_id == patient_id)
@@ -171,6 +206,8 @@ def add_patient(groupe_id: str, patient_id: str, db: Session) -> dict:
         _grant_access_idempotent(ge.employe_id, patient_id, db)
 
     db.commit()
+    for ge in employes:
+        invalidate_access_cache(ge.employe_id)
     return {"message": "Patient ajouté au groupe"}
 
 
@@ -211,6 +248,8 @@ def add_employe(groupe_id: str, employe_id: str, db: Session) -> GroupeEmploye:
     patients déjà membres du groupe dans employee_patient_access.
     """
     get_by_id(groupe_id, db)
+    if not db.query(Employee).filter(Employee.id == employe_id).first():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employé introuvable")
     existing = (
         db.query(GroupeEmploye)
         .filter(GroupeEmploye.groupe_id == groupe_id, GroupeEmploye.employe_id == employe_id)
@@ -231,6 +270,7 @@ def add_employe(groupe_id: str, employe_id: str, db: Session) -> GroupeEmploye:
         _grant_access_idempotent(employe_id, pg.patient_id, db)
 
     db.commit()
+    invalidate_access_cache(employe_id)
     db.refresh(ge)
     return ge
 
@@ -244,6 +284,8 @@ def add_employes(groupe_id: str, employe_ids: List[str], db: Session) -> dict:
     patients = db.query(PatientGroupe).filter(PatientGroupe.groupe_id == groupe_id).all()
     added = 0
     for employe_id in employe_ids:
+        if not db.query(Employee).filter(Employee.id == employe_id).first():
+            continue
         existing = (
             db.query(GroupeEmploye)
             .filter(GroupeEmploye.groupe_id == groupe_id, GroupeEmploye.employe_id == employe_id)
@@ -255,6 +297,8 @@ def add_employes(groupe_id: str, employe_ids: List[str], db: Session) -> dict:
                 _grant_access_idempotent(employe_id, pg.patient_id, db)
             added += 1
     db.commit()
+    for employe_id in employe_ids:
+        invalidate_access_cache(employe_id)
     return {"message": f"{added} employé(s) ajouté(s) au groupe."}
 
 

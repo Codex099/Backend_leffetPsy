@@ -11,8 +11,19 @@ from app.models.patient import Patient
 from app.schemas.parent import ParentCreate, ParentUpdate
 
 
-def get_all(db: Session, search: Optional[str] = None, limit: int = 100, offset: int = 0) -> List[Parent]:
+def get_all(db: Session, search: Optional[str] = None, limit: int = 100, offset: int = 0, employee=None) -> List[Parent]:
     q = db.query(Parent)
+    if employee is not None and employee.role != "admin":
+        from app.services.access_control_service import get_accessible_patient_ids
+        accessible_pids = get_accessible_patient_ids(employee, db) or []
+        linked_parent_ids = [
+            r[0]
+            for r in db.query(PatientParent.parent_id)
+            .filter(PatientParent.patient_id.in_(accessible_pids))
+            .distinct()
+            .all()
+        ]
+        q = q.filter(Parent.id.in_(linked_parent_ids))
     if search:
         motif = f"%{search.strip()}%"
         q = q.filter(or_(
@@ -21,6 +32,22 @@ def get_all(db: Session, search: Optional[str] = None, limit: int = 100, offset:
             Parent.telephone.ilike(motif),
         ))
     return q.order_by(Parent.nom, Parent.prenom).offset(offset).limit(limit).all()
+
+
+def check_parent_access(parent_id: str, employee, db: Session) -> None:
+    if employee is None or employee.role == "admin":
+        return
+    from app.services.access_control_service import get_accessible_patient_ids
+    accessible_pids = get_accessible_patient_ids(employee, db) or []
+    has_link = db.query(PatientParent).filter(
+        PatientParent.parent_id == parent_id,
+        PatientParent.patient_id.in_(accessible_pids),
+    ).first() is not None
+    if not has_link:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Accès à ce parent non autorisé",
+        )
 
 
 def get_by_id(parent_id: str, db: Session) -> Parent:

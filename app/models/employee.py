@@ -1,7 +1,7 @@
 import uuid
 import enum
 
-from sqlalchemy import Column, String, Enum
+from sqlalchemy import Boolean, Column, String, Enum
 from app.db.session import Base
 
 
@@ -21,3 +21,4 @@ class Employee(Base):
     username = Column(String, unique=True, nullable=False)
     password_hash = Column(String, nullable=False)
     role = Column(Enum(RoleEmployeEnum), nullable=False)
+    peut_creer_taches = Column(Boolean, nullable=False, default=False)

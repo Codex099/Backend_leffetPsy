@@ -17,6 +17,7 @@ class EmployeeBase(BaseModel):
     telephone: str
     username: str
     role: RoleEmployeEnum
+    peut_creer_taches: bool = False
 
     @field_validator("role", mode="before")
     @classmethod
@@ -57,6 +58,7 @@ class EmployeeUpdate(BaseModel):
     username: Optional[str] = None
     role: Optional[RoleEmployeEnum] = None
     password: Optional[str] = None
+    peut_creer_taches: Optional[bool] = None
 
     @field_validator("nom", "prenom", "username", "telephone", mode="before")
     @classmethod

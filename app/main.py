@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from sqlalchemy import text
 # pyrefly: ignore [missing-import]
 
 from app.core.config import settings
@@ -40,6 +41,21 @@ async def lifespan(app: FastAPI):
     # 1. Création des tables DB au démarrage
     logger.info("Création des tables de base de données si absentes...")
     Base.metadata.create_all(bind=engine)
+    try:
+        with engine.begin() as conn:
+            dialect = engine.dialect.name
+            if dialect == "postgresql":
+                conn.execute(text(
+                    "ALTER TABLE employees ADD COLUMN IF NOT EXISTS peut_creer_taches BOOLEAN NOT NULL DEFAULT FALSE"
+                ))
+            elif dialect == "sqlite":
+                cols = {r[1] for r in conn.execute(text("PRAGMA table_info(employees)")).fetchall()}
+                if "peut_creer_taches" not in cols:
+                    conn.execute(text(
+                        "ALTER TABLE employees ADD COLUMN peut_creer_taches BOOLEAN NOT NULL DEFAULT 0"
+                    ))
+    except Exception as exc:
+        logger.warning(f"Migration légère employees.peut_creer_taches ignorée : {exc}")
 
     yield
 
@@ -50,11 +66,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Configuration CORS
+# Configuration CORS (Authorization Bearer uniquement — pas de cookies)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

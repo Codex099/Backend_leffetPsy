@@ -65,7 +65,7 @@ class EtapeBase(BaseModel):
     titre: str
     description: Optional[str] = None
     statut: StatutEtapeEnum = StatutEtapeEnum.a_faire
-    ordre: int
+    ordre: int = 1
     assigne_a: Optional[str] = None
 
 

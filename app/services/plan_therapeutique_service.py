@@ -4,10 +4,12 @@ from typing import List, Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.models.employee import Employee
 from app.models.plan_therapeutique import PlanTherapeutique, StatutPlanEnum
 from app.models.etape_plan_therapeutique import EtapePlanTherapeutique, StatutEtapeEnum
 from app.models.sous_etape_plan_therapeutique import SousEtapePlanTherapeutique
 from app.models.tache import Tache, StatutTacheEnum, PrioriteTacheEnum
+from app.services.access_control_service import invalidate_access_cache
 from app.schemas.plan_therapeutique import (
     EtapeCreate,
     EtapeUpdate,
@@ -66,8 +68,16 @@ def delete_plan(plan_id: str, db: Session) -> None:
     db.commit()
 
 
+def _ensure_employee_exists(employee_id: Optional[str], db: Session) -> None:
+    if not employee_id:
+        return
+    if not db.query(Employee.id).filter(Employee.id == employee_id).first():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employé introuvable")
+
+
 def assign_plan(plan_id: str, employee_id: Optional[str], propager: bool, db: Session) -> PlanTherapeutique:
     """Assigne un employé au plan complet, avec propagation optionnelle aux étapes et séances."""
+    _ensure_employee_exists(employee_id, db)
     plan = get_plan_by_id(plan_id, db)
     plan.assigne_a = employee_id
 
@@ -78,6 +88,8 @@ def assign_plan(plan_id: str, employee_id: Optional[str], propager: bool, db: Se
                 sous_etape.assigne_a = employee_id
 
     db.commit()
+    if employee_id:
+        invalidate_access_cache(employee_id)
     db.refresh(plan)
     return plan
 
@@ -125,6 +137,7 @@ def delete_etape(plan_id: str, etape_id: str, db: Session) -> None:
 
 def assign_etape(plan_id: str, etape_id: str, employee_id: Optional[str], propager: bool, db: Session) -> EtapePlanTherapeutique:
     """Assigne un employé à une étape spécifique, avec propagation optionnelle aux sous-étapes."""
+    _ensure_employee_exists(employee_id, db)
     etape = get_etape(plan_id, etape_id, db)
     etape.assigne_a = employee_id
 
@@ -133,6 +146,8 @@ def assign_etape(plan_id: str, etape_id: str, employee_id: Optional[str], propag
             sous_etape.assigne_a = employee_id
 
     db.commit()
+    if employee_id:
+        invalidate_access_cache(employee_id)
     db.refresh(etape)
     return etape
 
@@ -222,9 +237,12 @@ def assign_sous_etape(
     db: Session,
 ) -> SousEtapePlanTherapeutique:
     """Assigne un employé à une sous-étape (séance) spécifique."""
+    _ensure_employee_exists(employee_id, db)
     se = get_sous_etape(plan_id, etape_id, sous_etape_id, db)
     se.assigne_a = employee_id
     db.commit()
+    if employee_id:
+        invalidate_access_cache(employee_id)
     db.refresh(se)
     return se
 
@@ -232,6 +250,16 @@ def assign_sous_etape(
 # ─── Tâches ───────────────────────────────────────────────────────────────────
 
 def creer_tache_depuis_etape(plan_id: str, etape_id: str, assigne_a: str, employee_id: str, db: Session) -> Tache:
+    creator = db.query(Employee).filter(Employee.id == employee_id).first()
+    can_assign_others = creator is not None and (
+        creator.role == "admin" or bool(getattr(creator, "peut_creer_taches", False))
+    )
+    if not can_assign_others and assigne_a != employee_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Seul l'administrateur (ou un employé autorisé) peut assigner des tâches à d'autres employés",
+        )
+    _ensure_employee_exists(assigne_a, db)
     etape = get_etape(plan_id, etape_id, db)
     plan = get_plan_by_id(plan_id, db)
     tache = Tache(

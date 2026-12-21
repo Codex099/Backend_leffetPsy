@@ -1,3 +1,4 @@
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -7,6 +8,7 @@ from app.schemas.auth import LoginRequest, TokenResponse
 from app.schemas.employee import EmployeeResponse
 from app.services import auth_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
 
 
@@ -27,8 +29,8 @@ async def login(request: Request, db: Session = Depends(get_db)):
             if isinstance(body, dict):
                 username = body.get("username")
                 password = body.get("password")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(f"Corps JSON login invalide : {exc}")
 
     if not username or not password:
         raise HTTPException(

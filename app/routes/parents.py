@@ -16,10 +16,10 @@ def list_parents(
     limit: int = 100,
     offset: int = 0,
     db: Session = Depends(get_db),
-    _=Depends(get_current_employee),
+    employee=Depends(get_current_employee),
 ):
-    """Liste les parents. Paramètres optionnels : ?search=nom, prénom ou téléphone, ?limit=100, ?offset=0."""
-    return parent_service.get_all(db, search=search, limit=limit, offset=offset)
+    """Liste les parents accessibles à l'employé. Paramètres optionnels : ?search=..., ?limit=, ?offset=."""
+    return parent_service.get_all(db, search=search, limit=limit, offset=offset, employee=employee)
 
 
 @router.post("", response_model=ParentResponse, status_code=status.HTTP_201_CREATED)
@@ -33,21 +33,25 @@ def create_parent(
 
 
 @router.get("/by-phone/{telephone}", response_model=ParentResponse)
-def get_parent_by_phone(telephone: str, db: Session = Depends(get_db), _=Depends(get_current_employee)):
+def get_parent_by_phone(telephone: str, db: Session = Depends(get_db), employee=Depends(get_current_employee)):
     parent = parent_service.get_by_telephone(telephone, db)
     if not parent:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent introuvable pour ce numéro")
+    parent_service.check_parent_access(parent.id, employee, db)
     return parent
 
 
 @router.get("/{parent_id}/patients")
 def get_parent_patients(parent_id: str, db: Session = Depends(get_db), employee=Depends(get_current_employee)):
+    parent_service.check_parent_access(parent_id, employee, db)
     return parent_service.get_patients_for_parent(parent_id, employee, db)
 
 
 @router.get("/{parent_id}", response_model=ParentResponse)
-def get_parent(parent_id: str, db: Session = Depends(get_db), _=Depends(get_current_employee)):
-    return parent_service.get_by_id(parent_id, db)
+def get_parent(parent_id: str, db: Session = Depends(get_db), employee=Depends(get_current_employee)):
+    parent = parent_service.get_by_id(parent_id, db)
+    parent_service.check_parent_access(parent_id, employee, db)
+    return parent
 
 
 @router.put("/{parent_id}", response_model=ParentResponse)

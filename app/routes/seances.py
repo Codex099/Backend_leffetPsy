@@ -73,8 +73,9 @@ def update_seance(seance_id: str, data: SeanceUpdate, db: Session = Depends(get_
         data.reponses_questionnaire is not None
     )
 
+    employe_ids = getattr(seance, "employe_ids", [])
+
     if is_updating_report:
-        employe_ids = getattr(seance, "employe_ids", [])
         if employee.role == "admin":
             if employe_ids and employee.id not in employe_ids:
                 from fastapi import HTTPException
@@ -89,6 +90,12 @@ def update_seance(seance_id: str, data: SeanceUpdate, db: Session = Depends(get_
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Seul le spécialiste auteur de cette séance peut modifier son compte-rendu clinique.",
                 )
+    elif employee.role != "admin" and employe_ids and employee.id not in employe_ids:
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Seul l'administrateur ou le spécialiste assigné peut modifier cette séance.",
+        )
 
     return seance_service.update(seance_id, data, db)
 
@@ -97,6 +104,13 @@ def update_seance(seance_id: str, data: SeanceUpdate, db: Session = Depends(get_
 def delete_seance(seance_id: str, db: Session = Depends(get_db), employee=Depends(get_current_employee)):
     seance = seance_service.get_by_id(seance_id, db)
     check_patient_access(seance.patient_id, employee, db)
+    employe_ids = getattr(seance, "employe_ids", [])
+    if employee.role != "admin" and employe_ids and employee.id not in employe_ids:
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Seul l'administrateur ou le spécialiste assigné peut supprimer cette séance.",
+        )
     seance_service.delete(seance_id, db)
 
 

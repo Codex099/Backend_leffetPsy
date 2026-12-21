@@ -34,8 +34,8 @@ def list_patients(
 
 
 @router.post("", response_model=PatientResponse, status_code=status.HTTP_201_CREATED)
-def create_patient(data: PatientCreate, db: Session = Depends(get_db), _=Depends(get_current_employee)):
-    return patient_service.create(data, db)
+def create_patient(data: PatientCreate, db: Session = Depends(get_db), employee=Depends(get_current_employee)):
+    return patient_service.create(data, db, creator_employee=employee)
 
 
 @router.get("/{patient_id}", response_model=PatientResponse)

@@ -22,7 +22,7 @@ from app.models.seance import Seance
 from app.models.plan_therapeutique import PlanTherapeutique, StatutPlanEnum
 from app.models.etape_plan_therapeutique import EtapePlanTherapeutique, StatutEtapeEnum
 from app.schemas.mcp import McpPlanCreate, McpPlanUpdate, McpEtapeUpdate
-from app.services.access_control_service import check_patient_access
+from app.services.access_control_service import check_patient_access, get_accessible_patient_ids
 
 
 # ─── Hachage token ───────────────────────────────────────────────────────────
@@ -132,15 +132,9 @@ def search_patients(query: str, employee: Employee, db: Session) -> List[Patient
 
     q = db.query(Patient)
 
-    # Filtrage accès : admin voit tout, sinon uniquement les patients assignés
-    if employee.role != "admin":
-        from app.models.employee_patient_access import EmployeePatientAccess
-        accessible_ids = [
-            r.patient_id
-            for r in db.query(EmployeePatientAccess.patient_id)
-            .filter(EmployeePatientAccess.employee_id == employee.id)
-            .all()
-        ]
+    # Filtrage accès : admin voit tout, sinon tous les patients accessibles (explicites, séances, groupes, plans)
+    accessible_ids = get_accessible_patient_ids(employee, db)
+    if accessible_ids is not None:
         q = q.filter(Patient.id.in_(accessible_ids))
 
     term = f"%{query.strip()}%"

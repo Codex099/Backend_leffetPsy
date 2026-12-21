@@ -93,6 +93,8 @@ class PatientPlanningRecurrentCreate(BaseModel):
 class PatientPlanningRecurrentResponse(PatientPlanningRecurrentCreate):
     id: str
     patient_id: str
+    generated_count: int = 0
+    conflicts: List[str] = []
 
     model_config = {"from_attributes": True}
 

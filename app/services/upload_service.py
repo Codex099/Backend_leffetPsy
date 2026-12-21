@@ -8,6 +8,7 @@ import os
 import uuid
 
 from fastapi import UploadFile, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import settings
 
@@ -62,7 +63,8 @@ async def _save_to_cloudinary(content: bytes, filename: str, ext: str) -> str:
         # Determine resource_type selon le fichier
         resource_type = "video" if ext in {".mp4", ".mov", ".avi"} else "auto"
 
-        result = cloudinary.uploader.upload(
+        result = await run_in_threadpool(
+            cloudinary.uploader.upload,
             content,
             public_id=filename.rsplit(".", 1)[0],  # sans extension
             resource_type=resource_type,
@@ -81,10 +83,15 @@ async def _save_to_cloudinary(content: bytes, filename: str, ext: str) -> str:
 def _save_to_local(content: bytes, filename: str) -> str:
     """Sauvegarde sur disque local (developpement uniquement)."""
     upload_dir = settings.UPLOAD_DIR
-    os.makedirs(upload_dir, exist_ok=True)
-
-    file_path = os.path.join(upload_dir, filename)
-    with open(file_path, "wb") as f:
-        f.write(content)
+    try:
+        os.makedirs(upload_dir, exist_ok=True)
+        file_path = os.path.join(upload_dir, filename)
+        with open(file_path, "wb") as f:
+            f.write(content)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Stockage local indisponible (configurez Cloudinary) : {exc}",
+        )
 
     return f"{settings.BASE_URL}/uploads/{filename}"

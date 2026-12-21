@@ -3,13 +3,15 @@ from datetime import date as date_type
 from typing import List, Optional
 
 from fastapi import HTTPException, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.models.groupe_employe import GroupeEmploye
 from app.models.seance_groupe import SeanceGroupe, StatutSeanceGroupeEnum
 from app.models.seance_groupe_participant import SeanceGroupeParticipant
 from app.schemas.seance_groupe import SeanceGroupeCreate, SeanceGroupeUpdate, ParticipantUpdate
 from app.services import enrichment_service
-from app.services.conflict_service import validate_employees_no_conflict
+from app.services.conflict_service import validate_group_seance_availability
 
 
 def _enrich(target, db: Session):
@@ -50,8 +52,29 @@ def get_all(
     date_fin: Optional[date_type] = None,
     limit: int = 100,
     offset: int = 0,
+    employee=None,
 ) -> List[SeanceGroupe]:
     q = db.query(SeanceGroupe)
+    if employee is not None and employee.role != "admin":
+        from app.services.access_control_service import get_accessible_patient_ids
+        accessible_pids = get_accessible_patient_ids(employee, db) or []
+        my_gids = (
+            db.query(GroupeEmploye.groupe_id)
+            .filter(GroupeEmploye.employe_id == employee.id)
+            .subquery()
+        )
+        part_sids = (
+            db.query(SeanceGroupeParticipant.seance_groupe_id)
+            .filter(SeanceGroupeParticipant.patient_id.in_(accessible_pids))
+            .subquery()
+        )
+        q = q.filter(
+            or_(
+                SeanceGroupe.employe_id == employee.id,
+                SeanceGroupe.groupe_id.in_(my_gids),
+                SeanceGroupe.id.in_(part_sids),
+            )
+        )
     if groupe_id is not None:
         q = q.filter(SeanceGroupe.groupe_id == groupe_id)
     if employe_id is not None:
@@ -91,11 +114,11 @@ def create(data: SeanceGroupeCreate, db: Session) -> SeanceGroupe:
         data.statut != StatutSeanceGroupeEnum.annulee
         and data.heure_debut
         and data.heure_fin
-        and data.employe_id
     ):
-        validate_employees_no_conflict(
+        validate_group_seance_availability(
             db=db,
-            employee_ids=[data.employe_id],
+            groupe_id=data.groupe_id,
+            employee_id=data.employe_id,
             target_date=data.date,
             heure_debut=data.heure_debut,
             heure_fin=data.heure_fin,
@@ -123,11 +146,11 @@ def update(seance_id: str, data: SeanceGroupeUpdate, db: Session) -> SeanceGroup
         and seance.date
         and seance.heure_debut
         and seance.heure_fin
-        and seance.employe_id
     ):
-        validate_employees_no_conflict(
+        validate_group_seance_availability(
             db=db,
-            employee_ids=[seance.employe_id],
+            groupe_id=seance.groupe_id,
+            employee_id=seance.employe_id,
             target_date=seance.date,
             heure_debut=seance.heure_debut,
             heure_fin=seance.heure_fin,

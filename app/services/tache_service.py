@@ -48,12 +48,14 @@ def get_by_id(tache_id: str, db: Session) -> Tache:
 
 def create(data: TacheCreate, employee, db: Session) -> Tache:
     assigne_a = data.assigne_a
-    # Seul l'administrateur peut assigner des tâches à d'autres employés
-    if employee.role != "admin":
+    can_assign_others = (
+        employee.role == "admin" or bool(getattr(employee, "peut_creer_taches", False))
+    )
+    if not can_assign_others:
         if assigne_a and assigne_a != employee.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Seul l'administrateur peut assigner des tâches à d'autres employés",
+                detail="Seul l'administrateur (ou un employé autorisé) peut assigner des tâches à d'autres employés",
             )
         assigne_a = employee.id
 
@@ -68,16 +70,19 @@ def create(data: TacheCreate, employee, db: Session) -> Tache:
 
 def update(tache_id: str, data: TacheUpdate, employee, db: Session) -> Tache:
     tache = get_by_id(tache_id, db)
+    can_assign_others = (
+        employee.role == "admin" or bool(getattr(employee, "peut_creer_taches", False))
+    )
     if employee.role != "admin":
-        if tache.assigne_a != employee.id and tache.cree_par != employee.id:
+        if tache.assigne_a != employee.id and tache.cree_par != employee.id and not can_assign_others:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Accès à cette tâche non autorisé",
             )
-        if data.assigne_a is not None and data.assigne_a != employee.id:
+        if data.assigne_a is not None and data.assigne_a != employee.id and not can_assign_others:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Seul l'administrateur peut assigner des tâches à d'autres employés",
+                detail="Seul l'administrateur (ou un employé autorisé) peut assigner des tâches à d'autres employés",
             )
 
     for field, value in data.model_dump(exclude_unset=True).items():

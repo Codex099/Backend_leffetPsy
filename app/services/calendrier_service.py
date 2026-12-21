@@ -43,8 +43,19 @@ def create(data: EvenementCalendrierCreate, employee_id: str, db: Session) -> Ev
     return event
 
 
-def update(event_id: str, data: EvenementCalendrierUpdate, db: Session) -> EvenementCalendrier:
+def _check_event_owner_or_admin(event: EvenementCalendrier, employee) -> None:
+    if employee is None or employee.role == "admin":
+        return
+    if event.cree_par != employee.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Seul l'administrateur ou l'auteur de l'événement peut le modifier ou le supprimer.",
+        )
+
+
+def update(event_id: str, data: EvenementCalendrierUpdate, db: Session, employee=None) -> EvenementCalendrier:
     event = get_by_id(event_id, db)
+    _check_event_owner_or_admin(event, employee)
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(event, field, value)
     db.commit()
@@ -52,7 +63,8 @@ def update(event_id: str, data: EvenementCalendrierUpdate, db: Session) -> Evene
     return event
 
 
-def delete(event_id: str, db: Session) -> None:
+def delete(event_id: str, db: Session, employee=None) -> None:
     event = get_by_id(event_id, db)
+    _check_event_owner_or_admin(event, employee)
     db.delete(event)
     db.commit()

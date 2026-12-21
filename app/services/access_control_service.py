@@ -12,6 +12,7 @@ OPTIMISATION PERFORMANCE :
   - Invalidation ciblée sur mutation des accès
 """
 
+import logging
 import time
 from fastapi import HTTPException, status
 from sqlalchemy import text
@@ -19,6 +20,8 @@ from sqlalchemy.orm import Session
 
 from app.models.employee import Employee
 from app.models.patient import Patient
+
+logger = logging.getLogger(__name__)
 
 
 # ─── Cache in-memory simple ───────────────────────────────────────────────────
@@ -143,9 +146,9 @@ def get_accessible_patient_ids(employee: Employee, db: Session) -> list[str] | N
     try:
         result = db.execute(_UNION_QUERY, {"eid": str(employee.id)})
         ids = [str(row[0]) for row in result if row[0] is not None]
-    except Exception:
-        # Fallback silencieux : pas de filtre en cas d'erreur SQL inattendue
-        ids = []
+    except Exception as exc:
+        logger.error(f"Erreur SQL get_accessible_patient_ids pour {employee.id}: {exc}")
+        return []
 
     _set_cache(str(employee.id), ids)
     return ids

@@ -10,6 +10,7 @@ from app.models.employee import Employee
 from app.models.employee_patient_access import EmployeePatientAccess
 from app.schemas.employee import EmployeeCreate, EmployeeUpdate, AssignPatientRequest
 from app.core.security import hash_password
+from app.services.access_control_service import invalidate_access_cache
 
 
 def _enrich_employee(target, db: Session):
@@ -75,6 +76,7 @@ def create(data: EmployeeCreate, db: Session) -> Employee:
     db.add(employee)
     db.commit()
     db.refresh(employee)
+    invalidate_access_cache(employee_id)
     return _enrich_employee(employee, db)
 
 
@@ -110,6 +112,7 @@ def update(employee_id: str, data: EmployeeUpdate, db: Session) -> Employee:
         setattr(employee, field, value)
     db.commit()
     db.refresh(employee)
+    invalidate_access_cache(employee_id)
     return _enrich_employee(employee, db)
 
 
@@ -121,9 +124,11 @@ def delete(employee_id: str, db: Session) -> None:
     db.query(EmployeePatientAccess).filter(EmployeePatientAccess.employee_id == employee_id).delete()
     db.delete(employee)
     db.commit()
+    invalidate_access_cache(employee_id)
 
 
 def assign_patient(employee_id: str, data: AssignPatientRequest, db: Session) -> dict:
+    from app.models.patient import Patient
     get_by_id(employee_id, db)
 
     # Récupérer la liste des patients à assigner
@@ -133,11 +138,23 @@ def assign_patient(employee_id: str, data: AssignPatientRequest, db: Session) ->
     elif data.patient_id:
         target_ids.add(data.patient_id)
 
+    if target_ids:
+        existing_pids = {
+            r[0] for r in db.query(Patient.id).filter(Patient.id.in_(target_ids)).all()
+        }
+        missing = target_ids - existing_pids
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Patient(s) introuvable(s) : {', '.join(sorted(map(str, missing)))}",
+            )
+
     # Synchroniser les accès : remplacer par les IDs cibles
     db.query(EmployeePatientAccess).filter(EmployeePatientAccess.employee_id == employee_id).delete()
     for pid in target_ids:
         db.add(EmployeePatientAccess(employee_id=employee_id, patient_id=pid))
     db.commit()
+    invalidate_access_cache(employee_id)
 
     return {"message": "Patients assignés avec succès", "count": len(target_ids)}
 
@@ -213,6 +230,8 @@ def apply_global_visibility(data, db: Session) -> dict:
         )
 
     db.commit()
+    for emp in target_employees:
+        invalidate_access_cache(emp.id)
     return {
         "message": "Visibilité globale mise à jour avec succès.",
         "action": data.action,

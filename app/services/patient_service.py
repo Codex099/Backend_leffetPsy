@@ -9,8 +9,9 @@ from app.models.patient import Patient, SexeEnum
 from app.models.patient_parent import PatientParent
 from app.models.parent import Parent
 from app.models.dossier_medical import DossierMedical
+from app.models.employee_patient_access import EmployeePatientAccess
 from app.schemas.patient import PatientCreate, PatientUpdate, AssocierParentRequest
-from app.services.access_control_service import get_accessible_patient_ids
+from app.services.access_control_service import get_accessible_patient_ids, invalidate_access_cache
 
 
 
@@ -63,7 +64,7 @@ def get_by_id(patient_id: str, db: Session) -> Patient:
     return p
 
 
-def create(data: PatientCreate, db: Session) -> Patient:
+def create(data: PatientCreate, db: Session, creator_employee=None) -> Patient:
     patient = Patient(id=str(uuid.uuid4()), **data.model_dump())
     db.add(patient)
     db.flush()
@@ -71,7 +72,14 @@ def create(data: PatientCreate, db: Session) -> Patient:
     # Créer automatiquement un dossier médical vide
     dossier = DossierMedical(id=str(uuid.uuid4()), patient_id=patient.id)
     db.add(dossier)
+
+    # Donner immédiatement accès au créateur non-admin
+    if creator_employee is not None and getattr(creator_employee, "role", None) != "admin":
+        db.add(EmployeePatientAccess(employee_id=creator_employee.id, patient_id=patient.id))
+
     db.commit()
+    if creator_employee is not None and getattr(creator_employee, "role", None) != "admin":
+        invalidate_access_cache(creator_employee.id)
     db.refresh(patient)
     return patient
 
@@ -92,8 +100,10 @@ def delete(patient_id: str, db: Session) -> None:
 
 
 def associer_parent(patient_id: str, data: AssocierParentRequest, db: Session) -> dict:
-    # Vérifier que le patient existe
+    # Vérifier que le patient et le parent existent
     get_by_id(patient_id, db)
+    if not db.query(Parent).filter(Parent.id == data.parent_id).first():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent introuvable")
 
     # Si déjà associé, mettre à jour son rôle au lieu d'échouer avec 409
     existing = (
@@ -131,9 +141,15 @@ def get_parents(patient_id: str, db: Session) -> list:
         .filter(PatientParent.patient_id == patient_id)
         .all()
     )
+    if not rows:
+        return []
+    parent_ids = [r.parent_id for r in rows]
+    parents_by_id = {
+        p.id: p for p in db.query(Parent).filter(Parent.id.in_(parent_ids)).all()
+    }
     res = []
     for r in rows:
-        parent = db.query(Parent).filter(Parent.id == r.parent_id).first()
+        parent = parents_by_id.get(r.parent_id)
         if parent:
             res.append({
                 "patient_id": r.patient_id,

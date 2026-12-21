@@ -36,10 +36,10 @@ def get_evenement(event_id: str, db: Session = Depends(get_db), _=Depends(get_cu
 
 @router.put("/{event_id}", response_model=EvenementCalendrierResponse)
 @router.patch("/{event_id}", response_model=EvenementCalendrierResponse)
-def update_evenement(event_id: str, data: EvenementCalendrierUpdate, db: Session = Depends(get_db), _=Depends(get_current_employee)):
-    return calendrier_service.update(event_id, data, db)
+def update_evenement(event_id: str, data: EvenementCalendrierUpdate, db: Session = Depends(get_db), employee=Depends(get_current_employee)):
+    return calendrier_service.update(event_id, data, db, employee=employee)
 
 
 @router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_evenement(event_id: str, db: Session = Depends(get_db), _=Depends(get_current_employee)):
-    calendrier_service.delete(event_id, db)
+def delete_evenement(event_id: str, db: Session = Depends(get_db), employee=Depends(get_current_employee)):
+    calendrier_service.delete(event_id, db, employee=employee)

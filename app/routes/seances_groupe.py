@@ -22,25 +22,26 @@ def list_seances_groupe(
     limit: int = 100,
     offset: int = 0,
     db: Session = Depends(get_db),
-    _=Depends(get_current_employee),
+    employee=Depends(get_current_employee),
 ):
     """
     Liste les séances de groupe, groupe / animateur / participants imbriqués.
-
-    Filtres optionnels : ?groupe_id=, ?employe_id=, ?patient_id= (séances où ce
-    patient est participant), ?date=YYYY-MM-DD, ?date_debut= & ?date_fin=,
-    ?limit=, ?offset=.
+    Filtré selon le périmètre d'accès pour les non-admins.
     """
     return seance_groupe_service.get_all(
         db,
         groupe_id=groupe_id, employe_id=employe_id, patient_id=patient_id,
         date=date, date_debut=date_debut, date_fin=date_fin,
         limit=limit, offset=offset,
+        employee=employee,
     )
 
 
 @router.post("", response_model=SeanceGroupeResponse, status_code=status.HTTP_201_CREATED)
-def create_seance_groupe(data: SeanceGroupeCreate, db: Session = Depends(get_db), _=Depends(get_current_employee)):
+def create_seance_groupe(data: SeanceGroupeCreate, db: Session = Depends(get_db), employee=Depends(get_current_employee)):
+    if employee.role != "admin":
+        from app.services import groupe_service
+        groupe_service.check_groupe_access(data.groupe_id, employee, db)
     return seance_groupe_service.create(data, db)
 
 
@@ -73,7 +74,13 @@ def update_seance_groupe(seance_id: str, data: SeanceGroupeUpdate, db: Session =
 
 
 @router.delete("/{seance_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_seance_groupe(seance_id: str, db: Session = Depends(get_db), _=Depends(get_current_employee)):
+def delete_seance_groupe(seance_id: str, db: Session = Depends(get_db), employee=Depends(get_current_employee)):
+    seance = seance_groupe_service.get_by_id(seance_id, db)
+    if employee.role != "admin" and seance.employe_id != employee.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Seul l'administrateur ou l'animateur responsable peut supprimer cette séance de groupe.",
+        )
     seance_groupe_service.delete(seance_id, db)
 
 

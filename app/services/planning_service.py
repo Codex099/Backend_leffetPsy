@@ -2,27 +2,29 @@
 Service de génération des créneaux récurrents pour les séances individuelles.
 
 Modes :
-  - auto  : appelé par le scheduler APScheduler toutes les 24h pour tous les plannings actifs.
+  - auto  : appelé par le cron toutes les 24h et dès l'activation pour tous les plannings actifs.
   - manuel: déclenché via la route POST /patients/{id}/planning-recurrent/generer
             pour une période date_debut → date_fin donnée.
 
-Logique :
-  - Pour chaque planning actif, on génère des séances pour les jours de la semaine
-    configurés, entre [date_debut, min(date_fin_planning, horizon)].
-  - Une séance n'est créée QUE si elle n'existe pas déjà (unicité patient_id + date +
-    heure_debut pour éviter les doublons).
+Formats supportés dans `jours_semaine` :
+  - "lundi" (utilise planning.heure_debut / planning.heure_fin)
+  - "lundi|09:00|09:45" (mode ponctuel / par jour avec horaires propres)
 """
 
 import uuid
 import logging
-from datetime import date, timedelta
+from datetime import date, time, timedelta
+from typing import Dict, Tuple, Optional
 
 from sqlalchemy.orm import Session
 
 from app.models.patient_planning_recurrent import PatientPlanningRecurrent, ModeGenerationEnum
 from app.models.seance import Seance, StatutSeanceEnum
 from app.models.seance_employe import SeanceEmploye
+from app.models.employee_patient_access import EmployeePatientAccess
 from app.db.session import SessionLocal
+from app.services.access_control_service import invalidate_access_cache
+from app.services.conflict_service import check_seance_conflicts
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +40,54 @@ JOUR_TO_WEEKDAY = {
 }
 
 
-from app.services.conflict_service import check_employee_conflict
+def _parse_hhmm(raw: str) -> Optional[time]:
+    try:
+        parts = raw.strip().split(":")
+        if len(parts) < 2:
+            return None
+        return time(int(parts[0]), int(parts[1]))
+    except Exception:
+        return None
+
+
+def _parse_day_entries(planning: PatientPlanningRecurrent) -> Dict[int, Tuple[Optional[time], Optional[time]]]:
+    """
+    Extrait les créneaux par jour de la semaine :
+    retourne {weekday_int: (heure_debut, heure_fin)}.
+    """
+    entries: Dict[int, Tuple[Optional[time], Optional[time]]] = {}
+    for raw in (planning.jours_semaine or []):
+        text = str(raw).strip()
+        if not text:
+            continue
+        parts = text.split("|")
+        day_key = parts[0].strip().lower()
+        if day_key not in JOUR_TO_WEEKDAY:
+            continue
+        wd = JOUR_TO_WEEKDAY[day_key]
+        start_t = _parse_hhmm(parts[1]) if len(parts) >= 3 else None
+        end_t = _parse_hhmm(parts[2]) if len(parts) >= 3 else None
+        entries[wd] = (
+            start_t or planning.heure_debut,
+            end_t or planning.heure_fin,
+        )
+    return entries
+
+
+def _ensure_access(emp_id: str, patient_id: str, db: Session) -> None:
+    if not emp_id or not patient_id:
+        return
+    existing = (
+        db.query(EmployeePatientAccess)
+        .filter(
+            EmployeePatientAccess.employee_id == emp_id,
+            EmployeePatientAccess.patient_id == patient_id,
+        )
+        .first()
+    )
+    if not existing:
+        db.add(EmployeePatientAccess(employee_id=emp_id, patient_id=patient_id))
+        invalidate_access_cache(emp_id)
 
 
 def _generate_slots(
@@ -48,43 +97,45 @@ def _generate_slots(
     db: Session,
 ) -> tuple[int, list[str]]:
     """Génère les séances manquantes pour un planning entre date_debut et date_fin sans créer de conflit."""
-    jours_cibles = {
-        JOUR_TO_WEEKDAY[j.lower()]
-        for j in (planning.jours_semaine or [])
-        if j.lower() in JOUR_TO_WEEKDAY
-    }
+    day_entries = _parse_day_entries(planning)
+    emp_ids = [planning.employe_id] if planning.employe_id else None
 
     created = 0
     conflicts: list[str] = []
     current = date_debut
     while current <= date_fin:
-        if current.weekday() in jours_cibles:
-            # Vérifier doublon
+        wd = current.weekday()
+        if wd in day_entries:
+            slot_debut, slot_fin = day_entries[wd]
+            if not slot_debut or not slot_fin or slot_fin <= slot_debut:
+                current += timedelta(days=1)
+                continue
+
+            # Vérifier doublon exact déjà généré
             existing = (
                 db.query(Seance)
                 .filter(
                     Seance.patient_id == planning.patient_id,
                     Seance.date == current,
-                    Seance.heure_debut == planning.heure_debut,
+                    Seance.heure_debut == slot_debut,
                 )
                 .first()
             )
             if not existing:
-                # Vérifier si l'employé assigné a un conflit d'horaires sur cette date
-                conflit = None
-                if planning.employe_id and planning.heure_debut and planning.heure_fin:
-                    conflit = check_employee_conflict(
-                        db=db,
-                        employee_id=planning.employe_id,
-                        target_date=current,
-                        heure_debut=planning.heure_debut,
-                        heure_fin=planning.heure_fin,
-                    )
+                res = check_seance_conflicts(
+                    db=db,
+                    patient_id=planning.patient_id,
+                    employee_ids=emp_ids,
+                    target_date=current,
+                    heure_debut=slot_debut,
+                    heure_fin=slot_fin,
+                )
 
-                if conflit:
+                if res["has_conflict"]:
+                    details_str = " ; ".join(res["details"])
                     msg = (
-                        f"Le {current.strftime('%d/%m/%Y')} : créneau de {planning.heure_debut.strftime('%H:%M')} non généré car "
-                        f"{conflit['detail']}"
+                        f"Le {current.strftime('%d/%m/%Y')} ({slot_debut.strftime('%H:%M')} - {slot_fin.strftime('%H:%M')}) : "
+                        f"{details_str}"
                     )
                     conflicts.append(msg)
                     logger.warning(f"[AutoPlanning] {msg}")
@@ -93,8 +144,8 @@ def _generate_slots(
                         id=str(uuid.uuid4()),
                         patient_id=planning.patient_id,
                         date=current,
-                        heure_debut=planning.heure_debut,
-                        heure_fin=planning.heure_fin,
+                        heure_debut=slot_debut,
+                        heure_fin=slot_fin,
                         statut=StatutSeanceEnum.prevue,
                     )
                     db.add(seance)
@@ -103,11 +154,57 @@ def _generate_slots(
                     # Assigner le psychologue par défaut si configuré
                     if planning.employe_id:
                         db.add(SeanceEmploye(seance_id=seance.id, employe_id=planning.employe_id))
+                        _ensure_access(planning.employe_id, planning.patient_id, db)
                     created += 1
         current += timedelta(days=1)
 
     db.commit()
     return created, conflicts
+
+
+def preview_planning_conflicts(
+    planning: PatientPlanningRecurrent,
+    date_debut: date,
+    date_fin: date,
+    db: Session,
+) -> list[str]:
+    """Vérifie sans écrire en base les conflits Patient / Psychologue sur une période."""
+    day_entries = _parse_day_entries(planning)
+    emp_ids = [planning.employe_id] if planning.employe_id else None
+    conflicts: list[str] = []
+    current = date_debut
+
+    while current <= date_fin:
+        wd = current.weekday()
+        if wd in day_entries:
+            slot_debut, slot_fin = day_entries[wd]
+            if slot_debut and slot_fin and slot_fin > slot_debut:
+                existing = (
+                    db.query(Seance)
+                    .filter(
+                        Seance.patient_id == planning.patient_id,
+                        Seance.date == current,
+                        Seance.heure_debut == slot_debut,
+                    )
+                    .first()
+                )
+                if not existing:
+                    res = check_seance_conflicts(
+                        db=db,
+                        patient_id=planning.patient_id,
+                        employee_ids=emp_ids,
+                        target_date=current,
+                        heure_debut=slot_debut,
+                        heure_fin=slot_fin,
+                    )
+                    if res["has_conflict"]:
+                        details_str = " ; ".join(res["details"])
+                        conflicts.append(
+                            f"Le {current.strftime('%d/%m/%Y')} ({slot_debut.strftime('%H:%M')} - {slot_fin.strftime('%H:%M')}) : {details_str}"
+                        )
+        current += timedelta(days=1)
+
+    return conflicts
 
 
 def generer_creneaux_manuel(
@@ -118,7 +215,6 @@ def generer_creneaux_manuel(
 ) -> tuple[int, list[str]]:
     """Génération manuelle pour une période donnée (déclenchée par route API)."""
     return _generate_slots(planning, date_debut, date_fin, db)
-
 
 
 def check_and_extend_creneaux_auto(patient_id: str, db: Session) -> int:
@@ -173,9 +269,10 @@ def check_and_extend_creneaux_auto(patient_id: str, db: Session) -> int:
             return created
     return 0
 
+
 def run_auto_generation() -> None:
     """
-    Tâche planifiée (APScheduler) : génère les créneaux pour tous les plannings
+    Tâche planifiée (cron) : génère les créneaux pour tous les plannings
     en mode `auto` qui sont encore actifs.
     """
     db: Session = SessionLocal()
