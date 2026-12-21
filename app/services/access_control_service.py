@@ -64,60 +64,60 @@ def clear_access_cache() -> None:
 _UNION_QUERY = text("""
     SELECT DISTINCT patient_id FROM (
         -- 1. Accès explicites (table employee_patient_access)
-        SELECT patient_id::text
+        SELECT CAST(patient_id AS TEXT) AS patient_id
           FROM employee_patient_access
          WHERE employee_id = :eid
 
         UNION
 
         -- 2. Séances individuelles assignées à l'employé
-        SELECT s.patient_id::text
-          FROM seance s
-          JOIN seance_employe se ON se.seance_id = s.id
+        SELECT CAST(s.patient_id AS TEXT) AS patient_id
+          FROM seances s
+          JOIN seance_employes se ON se.seance_id = s.id
          WHERE se.employe_id = :eid
            AND s.patient_id IS NOT NULL
 
         UNION
 
         -- 3. Patients des séances de groupe animées par l'employé
-        SELECT sgp.patient_id::text
-          FROM seance_groupe_participant sgp
-          JOIN seance_groupe sg ON sg.id = sgp.seance_groupe_id
+        SELECT CAST(sgp.patient_id AS TEXT) AS patient_id
+          FROM seance_groupe_participants sgp
+          JOIN seances_groupe sg ON sg.id = sgp.seance_groupe_id
          WHERE sg.employe_id = :eid
            AND sgp.patient_id IS NOT NULL
 
         UNION
 
         -- 4. Notes de groupe rédigées par l'employé
-        SELECT patient_id::text
-          FROM seance_groupe_participant
+        SELECT CAST(patient_id AS TEXT) AS patient_id
+          FROM seance_groupe_participants
          WHERE redige_par = :eid
            AND patient_id IS NOT NULL
 
         UNION
 
         -- 5. Plans thérapeutiques assignés à l'employé
-        SELECT patient_id::text
-          FROM plan_therapeutique
+        SELECT CAST(patient_id AS TEXT) AS patient_id
+          FROM plans_therapeutiques
          WHERE assigne_a = :eid
            AND patient_id IS NOT NULL
 
         UNION
 
         -- 6. Étapes de plans assignées à l'employé
-        SELECT pt.patient_id::text
-          FROM etape_plan_therapeutique e
-          JOIN plan_therapeutique pt ON pt.id = e.plan_id
+        SELECT CAST(pt.patient_id AS TEXT) AS patient_id
+          FROM etapes_plan_therapeutique e
+          JOIN plans_therapeutiques pt ON pt.id = e.plan_id
          WHERE e.assigne_a = :eid
            AND pt.patient_id IS NOT NULL
 
         UNION
 
         -- 7. Sous-étapes de plans assignées à l'employé
-        SELECT pt.patient_id::text
-          FROM sous_etape_plan_therapeutique se2
-          JOIN etape_plan_therapeutique e2 ON e2.id = se2.etape_id
-          JOIN plan_therapeutique pt ON pt.id = e2.plan_id
+        SELECT CAST(pt.patient_id AS TEXT) AS patient_id
+          FROM sous_etapes_plan_therapeutique se2
+          JOIN etapes_plan_therapeutique e2 ON e2.id = se2.etape_id
+          JOIN plans_therapeutiques pt ON pt.id = e2.plan_id
          WHERE se2.assigne_a = :eid
            AND pt.patient_id IS NOT NULL
     ) AS combined

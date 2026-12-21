@@ -1,4 +1,4 @@
-﻿"""
+"""
 upload_service.py
 Gestion des fichiers uploades avec strategie dual :
   - En production (CLOUDINARY_CLOUD_NAME defini) : Cloudinary (CDN, illimite)
